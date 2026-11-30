@@ -25,6 +25,7 @@ const fresh = (s) => s && s.rules === RULES && monthsOld(s.month) < 12 && Array.
 export const placeIdOk = (v) => typeof v === "string" && /^[A-Za-z0-9_-]{10,300}$/.test(v);
 export const setIdOk = (v) => typeof v === "string" && /^[a-z0-9]{4,12}$/.test(v);
 export const libraryKey = (placeId, ageKey, rich) => `facts/${placeId}/${ageKey}-${rich ? "academic" : "simple"}`;
+export const libraryKeyOk = (v) => typeof v === "string" && /^facts\/[A-Za-z0-9_-]{10,300}\/(4-5|6-7|8\+)-(simple|academic)$/.test(v);
 
 // A saved set this phone hasn't heard yet (the least used first), or null
 export async function fromLibrary(context, key, heard) {
@@ -48,4 +49,28 @@ export async function addToLibrary(context, key, piece) {
   while (sets.length > MAX_SETS) sets.shift();
   await store.setJSON(key, { sets });
   return set.id;
+}
+
+// For the dashboard's "Fact library" card: every saved entry and its sets. "current" is false for a set that's no
+// longer given out (written under older rules, or over 12 months old); it's dropped the next time that entry is saved.
+export async function listLibrary(context) {
+  const store = factStore(context);
+  const { blobs } = await store.list({ prefix: "facts/" });
+  const entries = await Promise.all(blobs.map(async (b) => {
+    const entry = await store.get(b.key, { type: "json" }).catch(() => null);
+    return { key: b.key, sets: (entry?.sets || []).map((s) => ({ ...s, current: !!fresh(s) })) };
+  }));
+  return entries.filter((e) => e.sets.length);
+}
+
+// Removes one set (the dashboard's Remove button), so no family hears it again. True if it was there.
+export async function removeFromLibrary(context, key, id) {
+  const store = factStore(context);
+  const entry = await store.get(key, { type: "json" });
+  const sets = entry?.sets || [];
+  const left = sets.filter((s) => s.id !== id);
+  if (left.length === sets.length) return false;
+  if (left.length) await store.setJSON(key, { sets: left });
+  else await store.delete(key);
+  return true;
 }

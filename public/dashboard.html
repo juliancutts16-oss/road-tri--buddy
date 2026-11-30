@@ -48,6 +48,11 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 .err{color:var(--bad);font-weight:600}
 .empty{color:var(--muted);margin:0}
 [hidden]{display:none!important}
+details.place{border-top:1px solid var(--line);padding:8px 0}
+details.place summary{cursor:pointer;font-weight:600}
+.set{margin:8px 0 0 12px;padding:8px 10px;border:1px solid var(--line);border-radius:8px}
+.set ol{margin:6px 0;padding-left:22px}
+button.small{padding:3px 10px;font-size:.82rem;color:var(--bad)}
 </style>
 </head>
 <body>
@@ -89,6 +94,8 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
     <section class="card"><h2>Crashes <span class="muted" style="font-weight:400">· grouped by error</span></h2><div class="tbl" id="crashes"></div></section>
     <section class="card"><h2>AI safety checks</h2><p class="muted" style="font-size:.85rem;margin:0 0 8px">How the AI's fun facts and story parts got through the safety checks. "From the library" means fun facts already checked and saved on an earlier trip, given out straight away. A rejected one is usually asked for once more by the phone, with the reasons; if that fails too, the phone uses its built-in version. Only what was wrong is kept, never the text, and place names show as [place].</p>
       <div class="tbl" id="checkgroups"></div><h2 style="margin-top:14px">Caught by</h2><div id="checkby"></div><h2 style="margin-top:14px">Latest rejections</h2><div class="tbl" id="checkrecent"></div></section>
+    <section class="card"><h2>Fact library</h2><p class="muted" style="font-size:.85rem;margin:0 0 8px">AI fun facts that passed every safety check, saved by landmark so the next family passing hears them straight away. Each place keeps up to 4 sets for each age group and word level. Open a place to read its facts, and press Remove to stop a set being given out. “Not given out” means it was written under older safety rules or is over a year old. To fill in famous places ahead of time, run <b>tools\prefill-fact-library.ps1</b>.</p>
+      <div class="tiles" id="libtiles"></div><div id="library" style="margin-top:12px"></div></section>
     <section class="card"><h2>Story reports</h2><p class="muted" style="font-size:.85rem;margin:0 0 8px">AI-written story parts a parent flagged with "Report a problem". On the phone that part was swapped for the built-in story straight away and a new version was written. Names show as {NAMES} / {BUDDY} and the destination as {DEST}.</p><div class="tbl" id="reports"></div></section>
     <section class="card"><h2>Issue reports and feature ideas from parents</h2><div class="tbl" id="issues"></div></section>
     <p class="muted" style="font-size:.85rem;margin-top:16px">Usage events and safety-check results are kept for 90 days and issue and story reports for 180 days; older ones are deleted automatically when this page loads. Only installs whose parents switched on "Help improve AWTY" are counted.</p>
@@ -112,8 +119,48 @@ async function load(){
     const r=await fetch('/api/stats',{headers:{'x-stats-key':key}});const d=await r.json().catch(()=>({}));
     if(!r.ok)throw new Error(d.error||`The server answered ${r.status}`);
     render(d);$('#login').hidden=true;$('#out').hidden=false;$('#refresh').hidden=false;$('#logout').hidden=false;
+    loadLibrary();
   }catch(e){$('#err').textContent=e.message;$('#err').hidden=false;$('#login').hidden=false;$('#out').hidden=true}
 }
+// The fact library card: its own request, so a problem with it never stops the rest of the dashboard
+const LEVELS={simple:'simple words',academic:'rich words'};
+async function loadLibrary(){
+  try{
+    const r=await fetch('/api/library',{headers:{'x-stats-key':key}});const d=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(d.error||`The server answered ${r.status}`);
+    renderLibrary(d.entries||[]);
+  }catch(e){$('#libtiles').innerHTML='';$('#library').innerHTML=`<p class="err">${esc(e.message)}</p>`}
+}
+function renderLibrary(entries){
+  const open=new Set([...document.querySelectorAll('#library details[open]')].map(x=>x.dataset.place));
+  const byPlace={};
+  for(const e of entries){const [,place,group]=e.key.split('/');(byPlace[place]||=[]).push({...e,group})}
+  const used=list=>list.reduce((a,e)=>a+e.sets.reduce((b,s)=>b+(s.uses||0),0),0);
+  const places=Object.entries(byPlace).map(([id,list])=>({id,list:list.sort((a,b)=>a.group.localeCompare(b.group)),uses:used(list)})).sort((a,b)=>b.uses-a.uses);
+  const all=entries.flatMap(e=>e.sets);
+  $('#libtiles').innerHTML=tile('Places',places.length,'Landmarks with saved facts')+tile('Sets given out',all.filter(s=>s.current).length,`Of ${all.length} saved`)+tile('Times given out',used(entries),'Counting the time each set was written');
+  if(!places.length){$('#library').innerHTML='<p class="empty">Nothing saved yet. It fills up as families pass landmarks, or when tools\\prefill-fact-library.ps1 is run.</p>';return}
+  const groupName=g=>{const i=g.lastIndexOf('-');return`Ages ${g.slice(0,i)}, ${LEVELS[g.slice(i+1)]||g.slice(i+1)}`};
+  const times=n=>`${n} time${n===1?'':'s'}`;
+  const setHtml=(e,s)=>`<div class="set"><div><b>${esc(groupName(e.group))}</b> <span class="muted">· written ${esc(new Date(s.month+'-01T12:00').toLocaleDateString(undefined,{month:'long',year:'numeric'}))} · given out ${times(s.uses||0)}</span>${s.current?'':' · <span class="err">not given out</span>'} <button class="ghost small" data-key="${esc(e.key)}" data-id="${esc(s.id)}">Remove</button></div>`+
+    `<ol>${(s.sentences||[]).map(x=>`<li>${esc(x)}</li>`).join('')}</ol>`+
+    (s.question?`<div><b>Question:</b> ${esc(s.question)}</div>`:'')+(s.word?`<div><b>Word:</b> ${esc(s.word)}</div>`:'')+
+    (s.quiz?`<div><b>Quiz:</b> ${esc(s.quiz.question)} (${esc((s.quiz.answers||[]).join(' / '))})</div>`:'')+'</div>';
+  // Only Google's ID is kept for each place (never its name), so the first fact, which usually names it, is the heading
+  $('#library').innerHTML=places.map(p=>`<details class="place" data-place="${esc(p.id)}"${open.has(p.id)?' open':''}><summary>${esc(p.list[0].sets[0].sentences?.[0]||p.id)} <span class="muted" style="font-weight:400">· given out ${times(p.uses)}</span></summary>`+
+    `<p style="margin:6px 0"><a href="https://www.google.com/maps/place/?q=place_id:${encodeURIComponent(p.id)}" target="_blank" rel="noopener">See it on Google Maps</a></p>`+
+    p.list.map(e=>e.sets.map(s=>setHtml(e,s)).join('')).join('')+'</details>').join('');
+}
+$('#library').addEventListener('click',async e=>{
+  const b=e.target.closest('button[data-id]');if(!b)return;
+  if(!confirm('Remove this set of facts? No family will hear it again.'))return;
+  b.disabled=true;
+  try{
+    const r=await fetch('/api/library',{method:'POST',headers:{'x-stats-key':key,'Content-Type':'application/json'},body:JSON.stringify({key:b.dataset.key,id:b.dataset.id})});
+    const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||`The server answered ${r.status}`);
+    loadLibrary();
+  }catch(err){b.disabled=false;alert(err.message)}
+});
 function render(d){
   const k=d.keyNumbers,t=d.totals;
   $('#when').textContent=`Updated ${new Date(d.generated).toLocaleString()}`;

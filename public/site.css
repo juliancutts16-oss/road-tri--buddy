@@ -190,7 +190,12 @@ details ul{padding-left:20px}
 .ai-where span{color:var(--band-muted);font-size:.95rem}
 .promises{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
 .promises .pr{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:22px 24px;display:grid;gap:8px;align-content:start}
-.promises .pr h3{font-size:1.25rem}
+.promises .pr h3,.promises .pr h4{font:700 1.25rem/1.15 var(--display);margin:0}
+.promises .pr .chip{margin-left:8px;vertical-align:middle;font-size:.7rem}
+.pr-group{margin:0 0 16px;font-size:1.4rem}
+.promises+.pr-group{margin-top:40px}
+.pr-label{font:700 .8rem/1 var(--body);letter-spacing:.12em;text-transform:uppercase;color:var(--sand);margin:0 0 12px}
+.promise-grid+.pr-label{margin-top:28px}
 .promises .pr p{color:var(--muted)}
 .promises .pr .how{font-size:.93rem;color:var(--text);background:var(--soft);border-radius:12px;padding:10px 14px}
 .where{display:inline-block;font:700 .72rem/1 var(--body);letter-spacing:.06em;text-transform:uppercase;padding:6px 10px;border-radius:999px;white-space:nowrap}
@@ -284,4 +289,17 @@ details ul{padding-left:20px}
   .cp{grid-template-columns:44px minmax(0,1fr);gap:14px}
   .num{width:44px;height:44px;font-size:1.25rem}
   .cp::before{left:12px} .cp::after{left:21px}
+  /* Versions table on a phone: no sideways scrolling; each row names its three versions */
+  .compare-scroll{overflow-x:visible}
+  .compare table{min-width:0}
+  .compare thead,.compare tbody,.compare th,.compare td{display:block}
+  .compare tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  .compare tr>:first-child{grid-column:1/-1}
+  .compare thead th.ed{display:none}
+  .compare tbody th{padding:14px 18px 4px}
+  .compare th.ed,.compare td.ed{width:auto;border-top:0;padding:6px 4px 14px}
+  .compare td.ed::before{display:block;font:700 .78rem/1.2 var(--body);color:var(--muted);margin-bottom:6px}
+  .compare td.ed:nth-of-type(1)::before{content:"Free"}
+  .compare td.ed:nth-of-type(2)::before{content:"\00A3 2.99"}
+  .compare td.ed:nth-of-type(3)::before{content:"\00A3 5.99 (later)"}
 }

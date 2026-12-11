@@ -8,7 +8,7 @@
 // separate AI review against the age rulebook. If it fails, it's rewritten once with the problems pointed out;
 // if it fails again (or there isn't time), the app is told to use its built-in story instead.
 // Plain fun facts that pass are saved in the fact library (lib/fact-library.mjs) and given to the next family passing.
-// Every check's outcome is saved for the developer dashboard (never the text itself, only what was wrong):
+// Every check's outcome is saved for the developer dashboard (never the text or the reasons, only which check caught it and how many problems):
 //   checks/<yyyy-mm-dd>/<random>   in Netlify Blobs (store "awty-stats", or "awty-stats-test"), deleted after 90 days
 // Learning from rejections (planning/fact-library/LEARNING.md): the fun-facts writer is given the lessons in
 // lib/fact-lessons.json (approved by a person, never changed by the AI), and writes one spare fact. Each fact stands on
@@ -110,10 +110,13 @@ const cleanChoice = (c) => {
 
 // Saves how one request went through the checks: from the library, passed, passed on the phone's second ask
 // ("rewrite"), rejected (the phone usually asks again) or failed on the second ask.
-// Place names are swapped for [place], so the record never shows where a family drove.
-async function saveCheck(context, rec, places) {
-  const hide = (s) => places.reduce((t, p) => (p ? t.split(p).join("[place]") : t), String(s));
-  rec.tries = rec.tries.map((t) => ({ by: t.by, ...(t.left ? { left: true } : {}), problems: t.problems.map((p) => clip(hide(p), 200)) }));
+// Only which check caught each try and how many problems it found: never their wording, which can quote the story or
+// what a parent typed (what the children like, why they're travelling). "problems" holds just the count, for the dashboard.
+async function saveCheck(context, rec) {
+  rec.tries = rec.tries.map((t) => {
+    const count = t.problems.length;
+    return { by: t.by, ...(t.left ? { left: true } : {}), count, problems: [`${count} problem${count === 1 ? "" : "s"}`] };
+  });
   try {
     await statsStore(context).setJSON(`checks/${new Date(rec.at).toISOString().slice(0, 10)}/${Math.random().toString(36).slice(2, 10)}`, rec);
   } catch (e) {
@@ -298,12 +301,11 @@ ${EXTRAS}${withChoice ? `\n${CHOICE_NOTE} It is asked at the very end of this pa
     const started = Date.now();
     // What this request's check found, and which check caught it ("writer", "words", "reading", "review" or "time"), for the dashboard
     const tries = [];
-    const places = [name, clip(body.from, 80), clip(body.to, 80), clip(body.prev, 80), clip(body.next, 80), ...cleanList(body.stops, 10, 80)].filter((s) => s.length > 2);
     const record = (result) => saveCheck(context, {
       at: started, mode, type, age: ageKey, kind: mode === "intro" ? "" : road ? "road" : kind.toLowerCase().replace(/[^a-z_ ]/g, ""),
       result, secs: Math.round((Date.now() - started) / 100) / 10, tries,
       ...(facts ? { lessons: lessons.version } : {}), // which lessons the writer had, so pass rates can be compared before and after
-    }, places);
+    });
     // Facts saved from an earlier trip that this phone hasn't heard: straight away, already checked
     if (library && !fix.length) {
       const set = await fromLibrary(context, library, heard).catch(() => null);
@@ -368,8 +370,9 @@ ${EXTRAS}${withChoice ? `\n${CHOICE_NOTE} It is asked at the very end of this pa
         return json({ ...out.payload, sentences: sentences.slice(0, n), ...(setId ? { setId } : {}) });
       }
     }
-    // only the reasons, the age group and whether this was the rewrite: never the story text, names or places
-    console.log(JSON.stringify({ event: "story-rejected", mode, ageKey, type, rewrite: fix.length > 0, problems })); // shows in Netlify's function logs
+    // only which check caught it and how many problems, the age group and whether this was the rewrite: never the wording
+    // (it can quote the story or what a parent typed), the story text, names or places
+    console.log(JSON.stringify({ event: "story-rejected", mode, ageKey, type, by, rewrite: fix.length > 0, count: problems.length })); // shows in Netlify's function logs
     tries.push({ by, problems });
     await record(fix.length ? "failed" : "rejected"); // "rejected": the phone usually asks once more with the reasons
     return json({ error: "The story didn't pass the safety checks, so the built-in story will be used.", problems }, 422);

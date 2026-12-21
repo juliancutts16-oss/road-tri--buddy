@@ -27,12 +27,17 @@ export const setIdOk = (v) => typeof v === "string" && /^[a-z0-9]{4,12}$/.test(v
 export const libraryKey = (placeId, ageKey, rich) => `facts/${placeId}/${ageKey}-${rich ? "academic" : "simple"}`;
 export const libraryKeyOk = (v) => typeof v === "string" && /^facts\/[A-Za-z0-9_-]{10,300}\/(4-5|6-7|8\+)-(simple|academic)$/.test(v);
 
-// A saved set this phone hasn't heard yet (the least used first), or null
-export async function fromLibrary(context, key, heard) {
+// A saved set this phone hasn't heard yet (the least used first). Null means "write a new one": there's room
+// for it, or the phone has heard all 4 and none was written this month. So a family on a regular trip still gets new
+// facts, but each place pays for at most one extra set a month (the owner, 21 Dec 2026); the rest of the time the set
+// heard longest ago comes round again. (heard: oldest first, as phones send it)
+// again: the new one didn't pass the checks, so give the set heard longest ago whatever the month.
+export async function fromLibrary(context, key, heard, again = false) {
   const store = factStore(context);
   const entry = await store.get(key, { type: "json" });
   const sets = (entry?.sets || []).filter(fresh);
-  const set = sets.filter((s) => !heard.includes(s.id)).sort((a, b) => (a.uses || 0) - (b.uses || 0))[0];
+  const set = sets.filter((s) => !heard.includes(s.id)).sort((a, b) => (a.uses || 0) - (b.uses || 0))[0]
+    || (sets.length >= MAX_SETS && (again || sets.some((s) => s.month === thisMonth())) ? [...sets].sort((a, b) => heard.indexOf(a.id) - heard.indexOf(b.id))[0] : null);
   if (!set) return null;
   set.uses = (set.uses || 0) + 1;
   await store.setJSON(key, { sets }).catch(() => {}); // counting the use is only a nice-to-have

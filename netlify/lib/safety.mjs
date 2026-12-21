@@ -59,7 +59,7 @@ export function lengthRule(ageKey, rich, facts = false) {
   const r = READING[ageKey] || READING["6-7"], loosen = rich ? 1.3 : 1;
   const young = ageKey === "4-5" && !rich;
   const avg = young ? 9 : Math.round(r.avg * loosen * 0.8), max = young ? 12 : Math.round(r.max * loosen * 0.8);
-  return `Sentence length (this is checked by counting words, and longer ones are rejected): ${facts ? "count each sentence on its own; two short sentences are better than one long one" : "each item in a list is ONE sentence"}. Keep sentences to about ${avg} words, and never more than ${max}. If a thought needs more words, split it into two sentences. Dialogue counts too: keep what characters say short.${young ? ` The "question" and the quiz question must be just as short.` : ""}`;
+  return `Sentence length (this is checked by counting words, and longer ones are rejected): ${facts ? "count each sentence on its own; two short sentences are better than one long one" : "each item in a list is ONE sentence"}. Keep sentences to about ${avg} words, and never more than ${max}. If a thought needs more words, split it into two sentences. Dialogue counts too: keep what characters say short.${young && !facts ? ` The "question" and the quiz question must be just as short.` : ""}`;
 }
 export function readingIssues(sentences, ageKey, rich) {
   const r = READING[ageKey] || READING["6-7"], loosen = rich ? 1.3 : 1;

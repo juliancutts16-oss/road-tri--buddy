@@ -50,6 +50,13 @@ const PIECE_SCHEMA = {
   required: ["sentences", "question", "word", "quiz"],
   additionalProperties: false,
 };
+// Fun facts are only the facts: the app doesn't show a question, word or quiz with them, so they aren't written (or paid for).
+const FACT_SCHEMA = {
+  type: "object",
+  properties: { sentences: { type: "array", items: { type: "string" } } },
+  required: ["sentences"],
+  additionalProperties: false,
+};
 // The children choose what the hero does next: a question and two options, shown as big buttons and listened for.
 const CHOICE = {
   type: "object",
@@ -251,13 +258,13 @@ ${CRAFT}${aboutKids}${soundsNote}
 ${EXTRAS}${withChoice ? `\n${CHOICE_NOTE} It is asked at the very end of this part.` : ""}`;
   } else {
     if (!name) return json({ error: "Missing the landmark name." }, 400);
-    schema = PIECE_SCHEMA;
+    schema = facts ? FACT_SCHEMA : PIECE_SCHEMA;
     const about = `The place is ${name} (a ${kind}).${summary ? ` Google Maps describes it as: "${summary}"` : ""}`;
     const task =
       type === "fact"
-        ? `Give exactly ${count + spare} fun facts about it, one fact per item in the list (a fact may be one or two short sentences). Each fact is checked on its own, and any that breaks a rule is left out, so the last one is a spare. Only state things you are confident are true. If you know little about this exact place, give true facts about this kind of place instead and say so naturally, for example "Places like this…".${library ? " Put the most interesting facts first, because sometimes only the first three are read. The question, word and quiz must come from the first three facts." : ""}`
+        ? `Give exactly ${count + spare} fun facts about it, one fact per item in the list (a fact may be one or two short sentences). Each fact is checked on its own, and any that breaks a rule is left out, so the last one is a spare. Only state things you are confident are true. If you know little about this exact place, give true facts about this kind of place instead and say so naturally, for example "Places like this…".${library ? " Put the most interesting facts first, because sometimes only the first three are read." : ""}`
         : `Write a made-up story of exactly ${n} sentences in which this place plays a part. It must have a clear beginning (${animal ? "the hero" : pick(SPARKS.hero)}, with a fresh name, and a goal to ${pick(SPARKS.quest)}), a middle (a fun challenge at this place) and an end (the goal reached happily through the hero's own idea), finishing by linking it to the family driving past right now.`;
-    prompt = `${about}\n\n${task}\n${level}${type === "story" ? `\n${CRAFT}` : ""}${aboutKids}${type === "story" ? soundsNote : ""}${facts ? `\n\n${factLessons(ageKey)}` : ""}\n\n${EXTRAS}`;
+    prompt = `${about}\n\n${task}\n${level}${type === "story" ? `\n${CRAFT}` : ""}${aboutKids}${type === "story" ? soundsNote : ""}${facts ? `\n\n${factLessons(ageKey)}` : `\n\n${EXTRAS}`}`;
   }
 
   if (keepBible) prompt += `\n\nThis story already exists, so keep it the same story. The story so far: ${keepBible} Use the same hero, friends, goal and problem.`;
@@ -284,6 +291,7 @@ ${EXTRAS}${withChoice ? `\n${CHOICE_NOTE} It is asked at the very end of this pa
     }
     const sentences = cleanList(data.sentences, count + spare);
     if (!sentences.length) return null;
+    // (facts have no question, word or quiz: they're sent back empty, so the answer keeps its shape for every app version)
     const payload = { sentences, question: clip(data.question, 300), word: clip(data.word, 40), quiz: cleanQuiz(data.quiz) };
     if (mode === "chapter") Object.assign(payload, { choice, ...(withHelp ? { helpAsk: clip(data.helpAsk, 300), helpThanks: clip(data.helpThanks, 200), helpAt } : {}) });
     const helpText = withHelp ? [payload.helpAsk, payload.helpThanks].filter(Boolean) : [];
@@ -306,12 +314,12 @@ ${EXTRAS}${withChoice ? `\n${CHOICE_NOTE} It is asked at the very end of this pa
       result, secs: Math.round((Date.now() - started) / 100) / 10, tries,
       ...(facts ? { lessons: lessons.version } : {}), // which lessons the writer had, so pass rates can be compared before and after
     });
-    // Facts saved from an earlier trip that this phone hasn't heard: straight away, already checked
+    // Facts saved from an earlier trip: straight away, already checked. Ones this phone hasn't heard come first
     if (library && !fix.length) {
       const set = await fromLibrary(context, library, heard).catch(() => null);
       if (set) {
         await record("library");
-        return json({ sentences: set.sentences.slice(0, n), question: set.question, word: set.word, quiz: set.quiz, setId: set.id });
+        return json({ sentences: set.sentences.slice(0, n), question: set.question || "", word: set.word || "", quiz: set.quiz || null, setId: set.id });
       }
     }
     let problems, by = "writer";
@@ -338,7 +346,7 @@ ${EXTRAS}${withChoice ? `\n${CHOICE_NOTE} It is asked at the very end of this pa
         if (by === "time") problems = ["no time left to review it"];
         else {
           const r = facts
-            ? await aiReview(out.extra.filter(Boolean).join("\n"), ageKey, type, out.payload.sentences)
+            ? await aiReview("(These are stand-alone fun facts: there is no question, word or quiz.)", ageKey, type, out.payload.sentences)
             : await aiReview([...out.heard, ...out.extra].filter(Boolean).join("\n"), ageKey, type);
           problems = r.problems;
           const fine = facts ? out.payload.sentences.filter((_, i) => !r.bad.includes(i + 1)) : [];
@@ -361,9 +369,9 @@ ${EXTRAS}${withChoice ? `\n${CHOICE_NOTE} It is asked at the very end of this pa
         if (!library) return json(out.payload);
         // a full set (with nothing left out, or enough left) is saved for the next family; then this phone gets the
         // number of facts it asked for
-        const { sentences, question, word, quiz } = out.payload;
+        const { sentences } = out.payload;
         if (sentences.length < SET_SIZE) return json({ ...out.payload, sentences: sentences.slice(0, n) });
-        const setId = await addToLibrary(context, library, { sentences, question, word, quiz }).catch((e) => {
+        const setId = await addToLibrary(context, library, { sentences }).catch((e) => {
           console.log(JSON.stringify({ event: "fact-not-saved", error: String(e && e.message) }));
           return "";
         });
@@ -375,6 +383,9 @@ ${EXTRAS}${withChoice ? `\n${CHOICE_NOTE} It is asked at the very end of this pa
     console.log(JSON.stringify({ event: "story-rejected", mode, ageKey, type, by, rewrite: fix.length > 0, count: problems.length })); // shows in Netlify's function logs
     tries.push({ by, problems });
     await record(fix.length ? "failed" : "rejected"); // "rejected": the phone usually asks once more with the reasons
+    // this month's new facts for a place with 4 saved sets didn't pass: a saved set instead, not a second paid try
+    const saved = library ? await fromLibrary(context, library, heard, true).catch(() => null) : null;
+    if (saved) return json({ sentences: saved.sentences.slice(0, n), question: "", word: "", quiz: null, setId: saved.id });
     return json({ error: "The story didn't pass the safety checks, so the built-in story will be used.", problems }, 422);
   } catch (error) {
     if (error instanceof Anthropic.AuthenticationError) return json({ error: "The server’s Anthropic API key was rejected." }, 502);

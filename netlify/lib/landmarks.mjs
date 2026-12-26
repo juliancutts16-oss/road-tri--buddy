@@ -3,7 +3,11 @@
 import LIST from "./uk-landmarks.json" with { type: "json" };
 import { unsuitablePlace } from "./safety.mjs";
 
-export const LANDMARKS = LIST.filter((l) => !unsuitablePlace(l.name, []));
+// To take a place out quickly, add its ID here (such as "place-Q12345"), then to block.txt so it stays out of the next list.
+const REMOVED = new Set([]);
+// The list is already filtered with these words when it's made (NEVER in 2-build.mjs); this is a second lock.
+const NEVER = /\b(shipwreck|wreck|cemeter(y|ies)|graveyard|graves?|burials?|tombs?|barrows?|chambered cairn|mausoleum|crematorium|mortuary|morgue|ossuary|memorials?|cenotaph|prison|gaol|jail|hmp|prisoner|internment|concentration camp|hospital|hospice|asylum|workhouse|surgeons|operating theatre|medical|anatom\w*|ripper|murders?|massacres?|genocide|holocaust|slavery|slave|execution|gallows|gibbet|torture|dungeons?|hanged|plague|suicide|terroris\w*|disaster|bombing|witch\w*|hellfire|haunted|ghosts?|walking dead|saw|vagina|erotic|sex|phallic|naked|nude|nightclub|casino|gambling|pub|inn|tavern|brewery|distiller(y|ies)|whisky|whiskey|gin|beer|wine|tobacco|cannabis|courthouse|police|abortion|cerne abbas|traitors?\S*|brewdog|unknown warrior|unknown soldier|nuclear|missile|winehouse|funerary|funeral|quoit|burial chamber|tolbooth|untitled|cannibal\w*|beheading)\b/i;
+export const LANDMARKS = LIST.filter((l) => !REMOVED.has(l.id) && !unsuitablePlace(l.name, []) && !NEVER.test(`${l.name} | ${l.about}`));
 
 const NEAR = 3000; // metres from the road
 // pts: [[lat, lng]…] along the road, cum: miles at each one

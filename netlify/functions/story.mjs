@@ -250,7 +250,7 @@ ${CRAFT}${aboutKids}${soundsNote}`;
     prompt = `We are telling ONE continuous adventure story in parts during a car journey to ${to}.
 The story so far: ${bible}
 The story has a BEGINNING (already told), a MIDDLE (these chapters) and an END (told on arrival). This is middle chapter ${index + 1} of ${total}.
-${road ? "This chapter happens out on the open road between places, not at a landmark: something fun happens on the journey itself." : `It is told as the car gets close to ${name} (a ${kind}).${summary ? ` Google Maps describes it as: "${summary}"` : ""}`} ${prev ? `The last part happened at ${prev}.` : "This is the first part since setting off."} ${next ? `The next part will happen at ${next}.` : `After this, the car arrives at ${to} for the ending.`}
+${road ? "This chapter happens out on the open road between places, not at a landmark: something fun happens on the journey itself." : `It is told as the car gets close to ${name} (a ${kind}).${summary ? ` It is described as: "${summary}"` : ""} Never invite the family to visit, climb, swim or explore there.`} ${prev ? `The last part happened at ${prev}.` : "This is the first part since setting off."} ${next ? `The next part will happen at ${next}.` : `After this, the car arrives at ${to} for the ending.`}
 Write exactly ${n} sentences that carry on the story: ${road ? "the hero has a small adventure on the road" : `the hero reaches ${name}`}, faces a fresh, fun challenge that's different from the other parts, and makes real progress towards the goal through their own idea. Bring back the running joke or clue. ${index + 1 < total ? "Don't solve the main problem yet; end on a little cliffhanger, ready for the next part." : "This is the last middle chapter: get the hero very close to solving the problem, but save the solution and the twist for the ending."} ${road ? "" : `Mention ${name} by name. `}Keep the same hero and friends.${choseLine}${helpLine}
 ${level}
 ${CRAFT}${aboutKids}${soundsNote}
@@ -259,7 +259,7 @@ ${EXTRAS}${withChoice ? `\n${CHOICE_NOTE} It is asked at the very end of this pa
   } else {
     if (!name) return json({ error: "Missing the landmark name." }, 400);
     schema = facts ? FACT_SCHEMA : PIECE_SCHEMA;
-    const about = `The place is ${name} (a ${kind}).${summary ? ` Google Maps describes it as: "${summary}"` : ""}`;
+    const about = `The place is ${name} (a ${kind}).${summary ? ` It is described as: "${summary}"` : ""} Never invite the family to visit, climb, swim or explore there.`;
     const task =
       type === "fact"
         ? `Give exactly ${count + spare} fun facts about it, one fact per item in the list (a fact may be one or two short sentences). Each fact is checked on its own, and any that breaks a rule is left out, so the last one is a spare. Only state things you are confident are true. If you know little about this exact place, give true facts about this kind of place instead and say so naturally, for example "Places like this…".${library ? " Put the most interesting facts first, because sometimes only the first three are read." : ""}`

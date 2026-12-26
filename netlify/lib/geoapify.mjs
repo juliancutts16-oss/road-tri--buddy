@@ -97,10 +97,11 @@ export async function suggest(input, here) {
   };
   let results = await search({});
   if (!results) return null;
-  // Only streets came back for something with no house number: look for a town by that name ("Skegnes"), and for the street nearby
-  if (results.length && results.every((x) => x.result_type === "street") && !/\d/.test(input)) {
+  // A street came first for something with no house number: look for a town by that name ("Skegnes"), and for the street nearby
+  if (results[0]?.result_type === "street" && !/\d/.test(input)) {
     const [towns, streets] = await Promise.all([search({ type: "city", limit: "2" }), near ? search({ filter: `circle:${near.lng},${near.lat},30000|countrycode:gb` }) : null]);
-    results = [...(towns || []).filter((x) => slips(input.toLowerCase(), String(x.city || x.name || "").toLowerCase()) <= 2), ...(streets?.length ? streets : results)];
+    // (a town can come back under its district's name: Skegness as "East Lindsey")
+    results = [...(towns || []).filter((x) => x.city && slips(input.toLowerCase(), x.city.toLowerCase()) <= 2).map((x) => ({ ...x, address_line1: x.city, address_line2: "" })), ...(streets?.length ? streets : results)];
   }
   // the town that was typed first, and whole counties last ("Oxford" brings up Oxfordshire)
   const rank = (x) => (AREAS.includes(x.result_type) ? 2 : x.result_type === "city" && words(tidy(x.address_line1, 100)).join() === words(input).join() ? 0 : 1);

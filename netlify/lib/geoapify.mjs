@@ -72,6 +72,10 @@ function metres(a, b) {
   return 12742017.6 * Math.asin(Math.sqrt(Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * t) * Math.cos(b.lat * t) * Math.sin(dLng / 2) ** 2));
 }
 
+// "Oxford, ENG, UK" reads better as "Oxford"
+const tidy = (v, n) => clip(String(v || "").split(",").map((x) => x.trim()).filter((x) => x && !/^(ENG|SCT|WLS|NIR|UK|United Kingdom|yes)$/i.test(x)).join(", "), n);
+const AREAS = ["county", "state", "country"];
+
 // Suggestions while the parent types, in the same shape as Google's. Null: Geoapify didn't answer.
 export async function suggest(input, here) {
   const line = (lat, lng, main, secondary) => ({
@@ -84,14 +88,29 @@ export async function suggest(input, here) {
     if (at === "unknown") return [];
     if (at) return [line(at.lat, at.lng, at.main, at.secondary)];
   }
-  const r = await geoapify("geocode/autocomplete", {
-    text: input, filter: "countrycode:gb", format: "json", lang: "en", limit: "8",
-    ...(here ? { bias: `proximity:${here.lng},${here.lat}` } : {}),
-  });
-  if (!r?.ok) return null;
-  const found = (r.data.results || [])
-    .filter((x) => Number.isFinite(x.lat) && Number.isFinite(x.lon))
-    .map((x) => line(x.lat, x.lon, clip(x.address_line1 || x.name || x.formatted, 100), clip(String(x.address_line2 || "").replace(/,? ?United Kingdom$/, ""), 150)));
+  const near = here && { lat: +here.lat.toFixed(2), lng: +here.lng.toFixed(2) }; // about 1 km: never the exact spot
+  const search = async (extra) => {
+    const r = await geoapify("geocode/autocomplete", {
+      text: input, filter: "countrycode:gb", format: "json", lang: "en", limit: "8", ...(near ? { bias: `proximity:${near.lng},${near.lat}` } : {}), ...extra,
+    });
+    return r?.ok ? (r.data.results || []).filter((x) => Number.isFinite(x.lat) && Number.isFinite(x.lon)) : null;
+  };
+  let results = await search({});
+  if (!results) return null;
+  // Only streets came back for something with no house number: look for a town by that name ("Skegnes"), and for the street nearby
+  if (results.length && results.every((x) => x.result_type === "street") && !/\d/.test(input)) {
+    const [towns, streets] = await Promise.all([search({ type: "city", limit: "2" }), near ? search({ filter: `circle:${near.lng},${near.lat},30000|countrycode:gb` }) : null]);
+    results = [...(towns || []).filter((x) => slips(input.toLowerCase(), String(x.city || x.name || "").toLowerCase()) <= 2), ...(streets?.length ? streets : results)];
+  }
+  // the town that was typed first, and whole counties last ("Oxford" brings up Oxfordshire)
+  const rank = (x) => (AREAS.includes(x.result_type) ? 2 : x.result_type === "city" && words(tidy(x.address_line1, 100)).join() === words(input).join() ? 0 : 1);
+  const found = results
+    .map((x) => ({ x, r: rank(x) })).sort((a, b) => a.r - b.r)
+    .map(({ x }) => {
+      const main = tidy(x.address_line1 || x.name || x.formatted, 100), rest = tidy(x.address_line2, 150);
+      return line(x.lat, x.lon, main, rest || (x.result_type === "city" && x.county !== main ? tidy(x.county, 60) : ""));
+    })
+    .filter((s) => s.main);
   // Our own landmarks go last, as the app may pick the first match itself ("London" mustn't mean the London Eye). One goes
   // first only when its whole name was typed and Geoapify has nothing by that name, which happens when the spelling slips.
   const ours = landmarksNamed(input).map(({ l, whole }) => ({ ...line(l.lat, l.lng, l.name, ""), first: whole && !found.some((f) => words(f.main).join() === words(l.name).join()) }));
@@ -136,7 +155,8 @@ export async function drive(from, to) {
   if (points.length < 2 || !(f.properties?.time > 0)) return null;
   const steps = (f.properties.legs || []).flatMap((l) => l.steps || []).map((s) => {
     const mph = s.time > 0 ? s.distance / MILE / (s.time / 3600) : 0;
-    const fast = s.road_class === "motorway" || (s.road_class === "trunk" && mph > 55);
+    // over 62 is a dual carriageway: 60 is the limit on any other A-road
+    const fast = s.road_class === "motorway" || (s.road_class === "trunk" && mph > 62);
     return { distanceMeters: s.distance, staticDuration: `${Math.round((s.time || 0) * BUSY)}s`, navigationInstruction: { instructions: fast ? "motorway" : "" } };
   });
   return { metres: f.properties.distance, seconds: f.properties.time * BUSY, points, steps };

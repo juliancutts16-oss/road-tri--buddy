@@ -75,6 +75,14 @@ function metres(a, b) {
 // "Oxford, ENG, UK" reads better as "Oxford"
 const tidy = (v, n) => clip(String(v || "").split(",").map((x) => x.trim()).filter((x) => x && !/^(ENG|SCT|WLS|NIR|UK|United Kingdom|yes)$/i.test(x)).join(", "), n);
 const AREAS = ["county", "state", "country"];
+const STREET = /\b(street|road|lane|avenue|close|drive|crescent|way)$/i;
+// Which one of several towns it is: "Ashford, Kent", not "Ashford, Ashford" (left as it is when that adds nothing)
+function whichOne(x, main, rest) {
+  const said = `${main}, ${rest}`.toLowerCase();
+  if (rest && rest.toLowerCase() !== main.toLowerCase() && x.result_type !== "city") return rest;
+  const more = [x.county, x.state].map((v) => tidy(v, 60)).find((v) => v && !said.split(", ").includes(v.toLowerCase()));
+  return [rest.toLowerCase() === main.toLowerCase() ? "" : rest, more].filter(Boolean).join(", ");
+}
 
 // Suggestions while the parent types, in the same shape as Google's. Null: Geoapify didn't answer.
 export async function suggest(input, here) {
@@ -98,7 +106,7 @@ export async function suggest(input, here) {
   let results = await search({});
   if (!results) return null;
   // A street came first for something with no house number: look for a town by that name ("Skegnes"), and for the street nearby
-  if (results[0]?.result_type === "street" && !/\d/.test(input)) {
+  if ((results[0]?.result_type === "street" || STREET.test(input)) && !/\d/.test(input)) {
     const [towns, streets] = await Promise.all([search({ type: "city", limit: "2" }), near ? search({ filter: `circle:${near.lng},${near.lat},30000|countrycode:gb` }) : null]);
     // (a town can come back under its district's name: Skegness as "East Lindsey")
     results = [...(towns || []).filter((x) => x.city && slips(input.toLowerCase(), x.city.toLowerCase()) <= 2).map((x) => ({ ...x, address_line1: x.city, address_line2: "" })), ...(streets?.length ? streets : results)];
@@ -109,7 +117,7 @@ export async function suggest(input, here) {
     .map((x) => ({ x, r: rank(x) })).sort((a, b) => a.r - b.r)
     .map(({ x }) => {
       const main = tidy(x.address_line1 || x.name || x.formatted, 100), rest = tidy(x.address_line2, 150);
-      return line(x.lat, x.lon, main, rest || (x.result_type === "city" && x.county !== main ? tidy(x.county, 60) : ""));
+      return line(x.lat, x.lon, main, whichOne(x, main, rest));
     })
     .filter((s) => s.main);
   // Our own landmarks go last, as the app may pick the first match itself ("London" mustn't mean the London Eye). One goes

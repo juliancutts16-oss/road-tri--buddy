@@ -1,9 +1,12 @@
-// Builds a AWTY route from Google Maps:
+// Builds a AWTY route from Geoapify and our own landmark list (lib/geoapify.mjs, lib/landmarks.mjs) when its key is set,
+// or else, or if Geoapify doesn't answer, from Google Maps:
 //  - the driving route (Routes API) → distance, time, and the road's path for GPS tracking
 //  - scenery zones along the way (town / countryside / motorway / city, plus forest and coast near matching places)
 //  - famous places along the route (Places API Text Search "along route") → the landmarks that get read aloud
 import { json, checkPasscode, readBody, clip } from "../lib/common.mjs";
 import { unsuitablePlace } from "../lib/safety.mjs";
+import { geoapifyKey, fromGeoId, locate, drive } from "../lib/geoapify.mjs";
+import { landmarksAlong } from "../lib/landmarks.mjs";
 
 const MILE = 1609.344;
 
@@ -144,11 +147,24 @@ async function findLandmarks(key, encoded, pts, cum, totalMiles) {
     .map(({ popularity, ...lm }, i) => ({ id: "p" + i, ...lm }));
 }
 
+// The route and landmarks without Google. Null when Geoapify can't answer (Google is tried next); "from" or "to" when that
+// place can't be found. Google's IDs, on places saved before, mean nothing here: the address typed with them is used.
+async function withoutGoogle(body) {
+  const place = (id, text) => fromGeoId(id) || (text ? locate(text) : null);
+  const o = body.origin || {};
+  const here = typeof o.lat === "number" && typeof o.lng === "number" ? { lat: o.lat, lng: o.lng } : null;
+  const [from, to] = await Promise.all([here || place(o.placeId, clip(o.address, 200)), place(body.destinationPlaceId, clip(body.destination, 200))]);
+  if (to === "unknown") return "to";
+  if (from === "unknown") return "from";
+  if (!from || !to) return null;
+  return drive(from, to);
+}
+
 export default async (req) => {
   const denied = checkPasscode(req);
   if (denied) return denied;
   const key = process.env.GOOGLE_MAPS_API_KEY;
-  if (!key) return json({ error: "Google Maps is not set up on the server." }, 503);
+  if (!key && !geoapifyKey()) return json({ error: "Maps are not set up on the server." }, 503);
 
   let body;
   try {
@@ -162,6 +178,7 @@ export default async (req) => {
   const destinationText = clip(body.destination, 200);
   const destination = placeIdOk(body.destinationPlaceId) ? { placeId: body.destinationPlaceId } : destinationText ? { address: destinationText } : null;
   if (!destination) return json({ error: "Enter a destination." }, 400);
+  const exact = (p) => { const g = fromGeoId(p?.placeId); return g ? { location: { latLng: { latitude: g.lat, longitude: g.lng } } } : p; }; // our own IDs, for Google
   const o = body.origin || {};
   const origin =
     typeof o.lat === "number" && typeof o.lng === "number"
@@ -173,6 +190,11 @@ export default async (req) => {
           : null;
   if (!origin) return json({ error: "Missing a starting point." }, 400);
 
+  const own = geoapifyKey() ? await withoutGoogle(body) : null;
+  if (own === "to" || own === "from") return json({ error: `Couldn’t find ${own === "to" ? "where you’re going" : "where you’re starting from"}. Check the postcode or address and try again.` }, 404);
+  if (own) return json(await finish({ ...own, landmarks: (points, cum, totalMiles) => (body.landmarks === false ? [] : landmarksAlong(points, cum, totalMiles)), mapsBy: "geoapify" }));
+  if (!key) return json({ error: "The map service didn’t answer. Please try again." }, 502);
+
   const res = await fetch("https://routes.googleapis.com/directions/v2:computeRoutes", {
     method: "POST",
     headers: {
@@ -182,8 +204,8 @@ export default async (req) => {
         "routes.distanceMeters,routes.duration,routes.polyline.encodedPolyline,routes.legs.steps.distanceMeters,routes.legs.steps.staticDuration,routes.legs.steps.navigationInstruction.instructions",
     },
     body: JSON.stringify({
-      origin,
-      destination,
+      origin: exact(origin),
+      destination: exact(destination),
       travelMode: "DRIVE",
       routingPreference: "TRAFFIC_AWARE",
       units: "IMPERIAL",
@@ -196,10 +218,18 @@ export default async (req) => {
   if (!route?.polyline?.encodedPolyline) return json({ error: "No driving route was found to that destination." }, 404);
 
   const encoded = route.polyline.encodedPolyline;
-  const full = decodePolyline(encoded);
+  return json(await finish({
+    metres: route.distanceMeters, seconds: parseInt(route.duration || "0", 10), points: decodePolyline(encoded), steps: (route.legs || []).flatMap((l) => l.steps || []), mapsBy: "google",
+    // (the Free version asks for none, which saves a Places search on every route)
+    landmarks: (points, cum, totalMiles) => (body.landmarks === false ? [] : findLandmarks(key, encoded, points, cum, totalMiles).catch(() => [])),
+  }));
+};
+
+// Turns a drive into what the app keeps: the thinned path, the scenery and the landmarks
+async function finish({ metres: length, seconds, points: full, steps, landmarks: pick, mapsBy }) {
   const fullCum = [0];
   for (let i = 1; i < full.length; i++) fullCum.push(fullCum[i - 1] + metres(full[i - 1], full[i]) / MILE);
-  const totalMiles = (route.distanceMeters || 0) / MILE || fullCum[fullCum.length - 1];
+  const totalMiles = (length || 0) / MILE || fullCum[fullCum.length - 1];
   const scale = fullCum[fullCum.length - 1] ? totalMiles / fullCum[fullCum.length - 1] : 1;
 
   // thin the path to keep saved routes small: one point every ~80 m, at most ~2500 points
@@ -215,20 +245,19 @@ export default async (req) => {
     }
   });
 
-  // (the Free version asks for none, which saves a Places search on every route)
-  const landmarks = body.landmarks === false ? [] : await findLandmarks(key, encoded, points, cum, totalMiles).catch(() => []);
-  const steps = (route.legs || []).flatMap((l) => l.steps || []);
+  const landmarks = await pick(points, cum, totalMiles);
   const zones = zonesFromSteps(steps, totalMiles, landmarks);
 
-  return json({
+  return {
     miles: +totalMiles.toFixed(1),
-    mins: Math.max(1, Math.round(parseInt(route.duration || "0", 10) / 60)),
+    mins: Math.max(1, Math.round(seconds / 60)),
     zones,
     landmarks,
     points,
     cum,
     dest: points[points.length - 1],
-  });
-};
+    mapsBy,
+  };
+}
 
 export const config = { path: "/api/route" };

@@ -1,0 +1,35 @@
+// AWTY's own list of UK landmarks (from Wikidata, public domain), and picking the ones a trip passes.
+// The list is made on the owner's computer (planning/landmarks); don't edit uk-landmarks.json by hand.
+import LIST from "./uk-landmarks.json" with { type: "json" };
+import { unsuitablePlace } from "./safety.mjs";
+
+export const LANDMARKS = LIST.filter((l) => !unsuitablePlace(l.name, []));
+
+const NEAR = 3000; // metres from the road
+// pts: [[lat, lng]…] along the road, cum: miles at each one
+export function landmarksAlong(pts, cum, totalMiles) {
+  const cells = new Map(); // points by map square (about 5 km), so each landmark only looks at the road near it
+  const cell = (lat, lng) => `${Math.floor(lat * 20)},${Math.floor(lng * 12)}`;
+  pts.forEach((p, i) => { const k = cell(p[0], p[1]); if (cells.has(k)) cells.get(k).push(i); else cells.set(k, [i]); });
+  const found = [];
+  for (const l of LANDMARKS) {
+    const y = Math.floor(l.lat * 20), x = Math.floor(l.lng * 12), cos = Math.cos((l.lat * Math.PI) / 180);
+    let best = -1, bd = NEAR;
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const i of cells.get(`${y + a},${x + b}`) || []) {
+      const d = 111195 * Math.hypot(pts[i][0] - l.lat, (pts[i][1] - l.lng) * cos);
+      if (d < bd) { bd = d; best = i; }
+    }
+    if (best >= 0) found.push({ mile: +cum[best].toFixed(1), l });
+  }
+  found.sort((a, b) => b.l.fame - a.l.fame);
+  const picked = [];
+  for (const f of found) {
+    if (picked.length >= 8) break;
+    if (f.mile < 1 || f.mile > totalMiles - 1) continue;
+    if (f.l.kind === "stadium" && picked.some((o) => o.l.kind === "stadium")) continue; // one sports ground is plenty
+    if (picked.some((o) => Math.abs(o.mile - f.mile) < 2 || o.l.name === f.l.name)) continue;
+    picked.push(f);
+  }
+  return picked.sort((a, b) => a.mile - b.mile)
+    .map(({ mile, l }, i) => ({ id: "p" + i, mile, name: l.name, placeId: l.id, kind: l.kind, emoji: l.emoji, summary: l.about || "" }));
+}

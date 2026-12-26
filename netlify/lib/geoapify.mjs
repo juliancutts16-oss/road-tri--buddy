@@ -67,6 +67,16 @@ export function landmarksNamed(text) {
   return out.sort((a, b) => b.whole - a.whole || b.l.fame - a.l.fame).slice(0, 2);
 }
 
+// "Berkshire" from "castle in Berkshire, England", so the parent can see which one it is
+const COUNTRY = /^(England|Scotland|Wales|Northern Ireland|Great Britain|GB)$/i;
+export function whereabouts(about) {
+  const m = /\b(?:in|near|at) ([A-Z][^;.()]*)$/.exec(about || "");
+  if (!m) return "";
+  const parts = tidy(m[1].replace(/ (built|formed|by|on the site) .*$/, "").replace(/ in (the )?/g, ", "), 80).split(", ").filter((x) => !COUNTRY.test(x));
+  const at = parts.slice(0, 2).join(", ");
+  return at.length <= 45 && parts.every((x) => /^[A-Z]/.test(x) && !/ (or|and is|which|that) /.test(x)) ? at : "";
+}
+
 function metres(a, b) {
   const t = Math.PI / 180, dLat = (b.lat - a.lat) * t, dLng = (b.lng - a.lng) * t;
   return 12742017.6 * Math.asin(Math.sqrt(Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * t) * Math.cos(b.lat * t) * Math.sin(dLng / 2) ** 2));
@@ -121,8 +131,8 @@ export async function suggest(input, here) {
     })
     .filter((s) => s.main);
   // Our own landmarks go last, as the app may pick the first match itself ("London" mustn't mean the London Eye). One goes
-  // first only when its whole name was typed and Geoapify has nothing by that name, which happens when the spelling slips.
-  const ours = landmarksNamed(input).map(({ l, whole }) => ({ ...line(l.lat, l.lng, l.name, ""), first: whole && !found.some((f) => words(f.main).join() === words(l.name).join()) }));
+  // first only when its whole name was typed and Geoapify has nothing by that name, which happens when the spelling slips (never for a street name: a hill in the Lakes is called High Street).
+  const ours = landmarksNamed(input).map(({ l, whole }) => ({ ...line(l.lat, l.lng, l.name, whereabouts(l.about)), first: whole && !STREET.test(l.name) && !found.some((f) => words(f.main).join() === words(l.name).join()) }));
   const list = [];
   for (const { first, ...s } of [...ours.filter((o) => o.first), ...found.slice(0, 5), ...ours.filter((o) => !o.first), ...found.slice(5)]) {
     if (list.some((o) => o.text === s.text || (o.main === s.main && metres(fromGeoId(o.placeId), fromGeoId(s.placeId)) < 1500))) continue;
@@ -148,11 +158,21 @@ export async function locate(text) {
     const at = await findPostcode(p);
     if (at) return at;
   }
-  const r = await geoapify("geocode/search", { text, filter: "countrycode:gb", format: "json", lang: "en", limit: "1" });
-  if (!r?.ok) return null;
-  const x = r.data.results?.[0];
-  if (!x || !Number.isFinite(x.lat) || !Number.isFinite(x.lon) || x.rank?.confidence === 0) return "unknown";
-  return { lat: x.lat, lng: x.lon };
+  const find = async (path) => {
+    const r = await geoapify(path, { text, filter: "countrycode:gb", format: "json", lang: "en", limit: "5" });
+    return r?.ok ? (r.data.results || []).filter((x) => Number.isFinite(x.lat) && Number.isFinite(x.lon) && x.rank?.confidence !== 0) : null;
+  };
+  let results = await find("geocode/search");
+  if (!results) return null;
+  // The first answer isn't always the one that was typed: "St Ives, Cornwall" gave St Ives in Dorset. So the result with
+  // the most of the typed words wins, and if the county or town after the comma isn't in it, the search box's lookup is tried too.
+  const typed = words(tidy(text, 200)), after = words(tidy(text.split(",").slice(1).join(","), 200));
+  const said = (x) => new Set(words([x.name, x.address_line1, x.formatted, x.city, x.suburb, x.district, x.county, x.state_district, x.state, x.country, x.postcode].filter(Boolean).join(" ")));
+  const score = (x) => { const s = said(x); return typed.filter((w) => s.has(w)).length; };
+  const best = (list) => list.reduce((a, b) => (a && score(a) >= score(b) ? a : b), null);
+  let x = best(results);
+  if (after.length && (!x || !after.every((w) => said(x).has(w)))) x = best([...(x ? [x] : []), ...((await find("geocode/autocomplete")) || [])]);
+  return x ? { lat: x.lat, lng: x.lon } : "unknown";
 }
 
 // The drive: { metres, seconds, points: [[lat, lng]…], steps } with steps in the shape zonesFromSteps reads. Null: no route.

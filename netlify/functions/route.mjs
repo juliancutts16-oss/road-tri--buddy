@@ -70,7 +70,7 @@ function zonesFromSteps(steps, totalMiles, landmarks) {
     acc += miles;
   }
   for (const lm of landmarks) {
-    const z = lm.kind === "beach" || lm.kind === "fun park" ? "beach" : lm.kind === "park" ? "forest" : null;
+    const z = /^(beach|fun park|pier)$/.test(lm.kind) ? "beach" : /^(park|garden|waterfall|cave|mountain|hill|headland|cliff|valley|rock|beauty spot)$/.test(lm.kind) ? "forest" : null;
     if (!z) continue;
     for (let i = Math.max(0, Math.floor((lm.mile - 1.5) * 4)); i < Math.min(n, Math.ceil((lm.mile + 1.5) * 4)); i++) {
       if (bucket[i] !== "motorway" && bucket[i] !== "city") bucket[i] = z;
